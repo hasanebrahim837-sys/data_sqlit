@@ -1,173 +1,222 @@
 import 'package:flutter/material.dart';
-
-// [2] Model definition
-class UserModel {
-  int? id;
-  String nama;
-  int umur;
-
-  UserModel({
-    this.id,
-    required this.nama,
-    required this.umur,
-  });
-}
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
 
 void main() {
-  runApp(const MaterialApp(
-    home: ListUserDataPage(),
-  ));
+  runApp(MyApp());
 }
 
-class ListUserDataPage extends StatefulWidget {
-  const ListUserDataPage({super.key});
 
-  @override
-  State<ListUserDataPage> createState() => _ListUserDataPageState();
-}
+class DatabaseHelper {
+  static Database? _db;
 
-class _ListUserDataPageState extends State<ListUserDataPage> {
-  // [2, 3] Initial data list
-  List<UserModel> userList = [
-    UserModel(id: 1, nama: "User 1", umur: 10),
-    UserModel(id: 2, nama: "User 2", umur: 20),
-    UserModel(id: 3, nama: "User 3", umur: 30),
-    UserModel(id: 4, nama: "User 4", umur: 40),
-  ];
-
-  // [4, 5] Controllers
-  final nameController = TextEditingController();
-  final umurController = TextEditingController();
-
-  // [5-7] Save function (add / update)
-  void _handleSave(int? id) {
-    String name = nameController.text;
-    int age = int.tryParse(umurController.text) ?? 0;
-
-    setState(() {
-      if (id == null || id == 0) {
-        // Add new user
-        int nextId = userList.length + 1;
-        userList.add(
-          UserModel(id: nextId, nama: name, umur: age),
-        );
-      } else {
-        // Update existing user
-        var user =
-            userList.firstWhere((element) => element.id == id);
-        user.nama = name;
-        user.umur = age;
-      }
-    });
-
-    Navigator.pop(context);
+  static Future<Database> get db async {
+    if (_db != null) return _db!;
+    _db = await initDb();
+    return _db!;
   }
 
-  // [9-11] Delete function
-  void _delete(int id) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Delete Confirmation"),
-        content: const Text("Are you sure you want to delete this data?"),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          TextButton(
-            onPressed: () {
-              setState(() {
-                userList.removeWhere(
-                    (element) => element.id == id);
-              });
-              Navigator.pop(context);
-            },
-            child: const Text("Delete"),
-          ),
-        ],
-      ),
+  static Future<Database> initDb() async {
+    String path = join(await getDatabasesPath(), 'users.db');
+
+    return await openDatabase(
+      path,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+        CREATE TABLE users(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT,
+          age INTEGER
+        )
+        ''');
+      },
     );
   }
 
-  // [12-14] Show form (add / edit)
-  void _showForm(int? id) {
-    if (id != null && id != 0) {
-      // Fill data for editing
-      var user =
-          userList.firstWhere((element) => element.id == id);
-      nameController.text = user.nama;
-      umurController.text = user.umur.toString();
+  static Future<int> insertData(Map<String, dynamic> data) async {
+    final dbClient = await db;
+    return await dbClient.insert('users', data);
+  }
+
+  static Future<List<Map<String, dynamic>>> getData() async {
+    final dbClient = await db;
+    return await dbClient.query('users');
+  }
+
+  static Future<int> updateData(int id, Map<String, dynamic> data) async {
+    final dbClient = await db;
+    return await dbClient.update(
+      'users',
+      data,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  static Future<int> deleteData(int id) async {
+    final dbClient = await db;
+    return await dbClient.delete(
+      'users',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+}
+
+
+class MyApp extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      home: HomePage(),
+      debugShowCheckedModeBanner: false,
+    );
+  }
+}
+
+
+class HomePage extends StatefulWidget {
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  List<Map<String, dynamic>> data = [];
+
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _ageCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _reloadData();
+  }
+
+  void _reloadData() async {
+    final result = await DatabaseHelper.getData();
+    setState(() {
+      data = result;
+    });
+  }
+
+  void _save(int? id) async {
+    final newData = {
+      "name": _nameCtrl.text,
+      "age": int.parse(_ageCtrl.text),
+    };
+
+    if (id == null) {
+      await DatabaseHelper.insertData(newData);
     } else {
-      // Clear fields for adding
-      nameController.clear();
-      umurController.clear();
+      await DatabaseHelper.updateData(id, newData);
     }
 
-    showModalBottomSheet(
+    _reloadData();
+  }
+
+  void _showForm(BuildContext context, {int? id}) {
+    if (id != null) {
+      final existing = data.firstWhere((e) => e["id"] == id);
+      _nameCtrl.text = existing["name"];
+      _ageCtrl.text = existing["age"].toString();
+    } else {
+      _nameCtrl.clear();
+      _ageCtrl.clear();
+    }
+
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom:
-              MediaQuery.of(context).viewInsets.bottom + 20,
-          left: 20,
-          right: 20,
-          top: 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration:
-                  const InputDecoration(hintText: "Name"),
-            ),
-            TextField(
-              controller: umurController,
-              keyboardType: TextInputType.number,
-              decoration:
-                  const InputDecoration(hintText: "Age"),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () => _handleSave(id),
-              child: Text(
-                id == null || id == 0
-                    ? "Add"
-                    : "Update",
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text(id == null ? "Add" : "Edit"),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(labelText: "Name"),
               ),
+              TextField(
+                controller: _ageCtrl,
+                decoration: InputDecoration(labelText: "Age"),
+                keyboardType: TextInputType.number,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text("Cancel"),
+            ),
+            TextButton(
+              onPressed: () async {
+                _save(id);
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+                }
+              },
+              child: Text("Save"),
             ),
           ],
-        ),
-      ),
+        );
+      },
+    );
+  }
+
+  void _delete(BuildContext context, int id) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text("Delete"),
+          content: Text("Are you sure?"),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text("Cancel"),
+            ),
+            TextButton(
+              onPressed: () async {
+                await DatabaseHelper.deleteData(id);
+
+                if (context.mounted) {
+                  Navigator.pop(context);
+                }
+
+                _reloadData();
+              },
+              child: Text("Delete"),
+            ),
+          ],
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text("User List"),
-      ),
+      appBar: AppBar(title: Text("SQLite App")),
       body: ListView.builder(
-        itemCount: userList.length,
+        itemCount: data.length,
         itemBuilder: (context, index) {
-          final user = userList[index];
+          final item = data[index];
 
           return ListTile(
-            title: Text(user.nama),
-            subtitle: Text("${user.umur} years"),
+            title: Text(item["name"]),
+            subtitle: Text("Age: ${item["age"]}"),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  icon: const Icon(Icons.edit),
-                  onPressed: () => _showForm(user.id),
+                  icon: Icon(Icons.edit),
+                  onPressed: () => _showForm(context, id: item["id"]),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete),
-                  onPressed: () => _delete(user.id!),
+                  icon: Icon(Icons.delete),
+                  onPressed: () => _delete(context, item["id"]),
                 ),
               ],
             ),
@@ -175,8 +224,8 @@ class _ListUserDataPageState extends State<ListUserDataPage> {
         },
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _showForm(null),
-        child: const Icon(Icons.add),
+        onPressed: () => _showForm(context),
+        child: Icon(Icons.add),
       ),
     );
   }
